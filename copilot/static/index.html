@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>选品审核 Copilot · SHEIN O1 (M3 冻结版)</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">O1</span>
+      <div>
+        <strong>选品审核 Copilot</strong>
+        <small id="run-label">本地审核工作台 · m2-light-pair-p85-v1</small>
+      </div>
+    </div>
+    <div class="dual-counters" aria-label="双进度计数器">
+      <div class="counter-pill" id="live-counter-box">
+        <div class="counter-head">
+          <span>已达成 live_human_api 交互</span>
+          <strong id="live-counter">0 / 25</strong>
+        </div>
+        <progress id="live-progress" max="25" value="0"></progress>
+        <small id="live-counter-note">仅统计当前日志目录中真实在线 API 交互</small>
+      </div>
+      <div class="counter-pill" id="reversal-counter-box">
+        <div class="counter-head">
+          <span>已达成追问推翻闭环</span>
+          <strong id="reversal-counter">0 / 7</strong>
+        </div>
+        <progress id="reversal-progress" max="7" value="0"></progress>
+        <small id="reversal-breakdown">正向打捞（驳回→放行）0 · 反向拦截（放行→驳回）0</small>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="mode" class="mode" role="status">Deterministic Replay Mode</span>
+      <button id="settings-open" class="quiet" type="button">模型设置</button>
+    </div>
+  </header>
+  <div id="mode-banner" class="mode-banner" hidden></div>
+
+  <div class="layout">
+    <aside class="queue" aria-label="待审队列">
+      <div class="queue-header">
+        <div class="queue-title-row">
+          <h1>盲审队列</h1>
+          <button id="next-unreviewed" class="quiet small-btn" type="button">下一条未审</button>
+        </div>
+        <p id="progress" aria-live="polite">正在读取案例</p>
+      </div>
+      <div class="queue-tabs" role="tablist" aria-label="队列视图切换">
+        <button id="tab-priority" class="tab active" type="button" role="tab" aria-selected="true">优先队列 (28)</button>
+        <button id="tab-all" class="tab" type="button" role="tab" aria-selected="false">全量案例 (40)</button>
+      </div>
+      <p id="queue-summary" class="muted queue-summary"></p>
+      <label for="filter" class="sr-only">搜索案例</label>
+      <input id="filter" type="search" placeholder="搜编号、品类、冲突或角色">
+      <nav id="cases" aria-label="案例列表"></nav>
+    </aside>
+
+    <main>
+      <p id="notice" class="notice" role="status" hidden></p>
+      <div id="workspace" hidden>
+        <section class="case-header" aria-label="案例摘要">
+          <div>
+            <div class="case-badges">
+              <span id="priority-badge" class="badge priority-badge"></span>
+              <span id="conflict-badge" class="badge conflict-badge"></span>
+              <span id="role-badge" class="badge role-badge"></span>
+              <span id="fit" class="badge fit-badge"></span>
+            </div>
+            <h2 id="case-title"></h2>
+            <p id="summary"></p>
+            <p id="tension-summary" class="tension-line"></p>
+          </div>
+          <div class="recommend">
+            <span>模型当前建议</span>
+            <strong id="recommendation"></strong>
+            <small id="review-state"></small>
+          </div>
+        </section>
+
+        <div class="columns">
+          <section class="panel" aria-labelledby="profile-title">
+            <h3 id="profile-title">分箱画像（审前可见）</h3>
+            <dl id="profile" class="profile"></dl>
+          </section>
+          <section class="panel" aria-labelledby="prob-title">
+            <h3 id="prob-title">档位概率与期望效用</h3>
+            <div id="probabilities"></div>
+            <div id="utility" class="utility"></div>
+            <p id="model-note" class="muted"></p>
+          </section>
+        </div>
+
+        <section class="panel" aria-labelledby="attr-title">
+          <h3 id="attr-title">Top-5 量化归因（冻结 p85）</h3>
+          <p class="muted">单独遮蔽一个字段后，原效用差减去遮蔽后的效用差。正值支持放行，负值支持驳回。</p>
+          <ul id="attributions" class="attributions"></ul>
+          <details id="native" hidden>
+            <summary>展开 LightGBM 原生 pred_contrib 分档贡献</summary>
+            <p class="muted">原生归因为各档位的 logit 贡献；A/B 效用差统一使用字段遮蔽反事实差值。</p>
+            <ul id="native-list" class="native-list"></ul>
+          </details>
+        </section>
+
+        <section class="panel" aria-labelledby="counter-title">
+          <h3 id="counter-title">反事实 A/B 与合规宏观对照</h3>
+          <div class="counter">
+            <div><span>A · 仅站内效用差</span><strong id="a"></strong></div>
+            <div><span>B · 叠加宏观方向</span><strong id="b"></strong></div>
+            <div><span>宏观效用增量</span><strong id="nudge"></strong></div>
+          </div>
+          <p id="counter-note" class="muted"></p>
+          <div class="macro">
+            <div>
+              <h4>公开宏观证据（白名单直连）</h4>
+              <p id="evidence" class="muted"></p>
+              <a id="source" target="_blank" rel="noopener noreferrer" hidden>查看中国政府网公开原文</a>
+              <p id="evidence-meta" class="muted metadata"></p>
+              <p id="macro-baseline" class="muted metadata" hidden></p>
+            </div>
+            <div class="macro-controls">
+              <label for="region">市场范围</label>
+              <select id="region">
+                <option>中国大陆</option>
+                <option>欧洲</option>
+                <option>北美</option>
+                <option>未指定</option>
+              </select>
+              <button id="macro-button" class="quiet" type="button">刷新宏观</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel step-panel" aria-labelledby="step1-title">
+          <div class="step-head">
+            <span class="step-num">步骤 1</span>
+            <h3 id="step1-title">一键保存初判（追问前独立判断）</h3>
+          </div>
+          <div id="stance-panel" class="stance-actions">
+            <button id="stance-allow" class="stance-btn allow-btn" type="button">初判：放行</button>
+            <button id="stance-reject" class="stance-btn reject-btn" type="button">初判：驳回</button>
+            <span class="muted">先保存初判，后续追问改判将自动计入双向闭环。</span>
+          </div>
+          <p class="muted stance-done" id="stance-state"></p>
+        </section>
+
+        <section class="panel step-panel" aria-labelledby="question-title">
+          <div class="step-head">
+            <span class="step-num">步骤 2</span>
+            <h3 id="question-title">一键追问与反事实重算</h3>
+          </div>
+          <p id="stance-reminder" class="inline-tip" hidden>提示：尚未保存步骤 1 初判。建议先点上方「初判：放行 / 驳回」，便于完整核算追问推翻闭环。</p>
+          <div id="preset-buttons" class="preset-grid" aria-label="快捷追问预设"></div>
+          <form id="question-form">
+            <label for="question" class="sr-only">自由追问</label>
+            <div class="question-line">
+              <input id="question" placeholder="输入自由追问，例如：遮蔽店铺历史反事实重算 / 按重复铺货再看一遍" maxlength="500" required>
+              <button type="submit">发送追问</button>
+            </div>
+          </form>
+          <div id="questions" aria-live="polite"></div>
+        </section>
+
+        <section class="panel step-panel" aria-labelledby="review-title">
+          <div class="step-head">
+            <span class="step-num">步骤 3</span>
+            <h3 id="review-title">提交最终裁决与原因码（R01–R12）</h3>
+          </div>
+          <form id="review-form">
+            <div class="decision-pick-row">
+              <span class="field-label">最终裁决</span>
+              <div class="decision-pills">
+                <button id="decision-allow" class="pill-btn" type="button" data-decision="放行">最终裁决：放行</button>
+                <button id="decision-reject" class="pill-btn" type="button" data-decision="驳回">最终裁决：驳回</button>
+              </div>
+              <select id="decision" class="sr-only" required aria-label="最终裁决">
+                <option value="">请选择</option>
+                <option value="放行">放行</option>
+                <option value="驳回">驳回</option>
+              </select>
+            </div>
+
+            <div class="reason-section">
+              <div class="reason-head">
+                <span class="field-label">原因码快捷选择（R01–R12）</span>
+                <span id="reason-selected" class="muted">未选择</span>
+              </div>
+              <div id="reason-chips" class="reason-chips" role="group" aria-label="原因码快捷选择"></div>
+              <select id="reason" class="sr-only" required aria-label="原因码"></select>
+            </div>
+
+            <div id="reversal-box" class="reversal-box">
+              <label class="checkbox-label">
+                <input id="question-reversed" type="checkbox">
+                <span>确认：本次裁决基于追问改判 / 推翻初始建议或初判</span>
+              </label>
+              <small id="reversal-hint" class="muted">完成追问且最终裁决与初判/初始建议方向相反时可勾选。</small>
+            </div>
+
+            <div class="submit-row">
+              <button id="review-submit" type="submit">提交最终裁决并揭晓</button>
+              <span class="muted">提交后锁定本次审核并揭晓历史裁决与真值（仅当前会话）。</span>
+            </div>
+          </form>
+
+          <div id="reveal" class="reveal-card" hidden></div>
+          <div id="post-review-actions" class="post-actions" hidden>
+            <button id="next-after-review" type="button">进入下一条未审案例 →</button>
+            <button id="original-toggle" class="quiet" type="button" hidden>查看本地原始行（仅内存）</button>
+          </div>
+          <pre id="original" tabindex="0" hidden></pre>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="settings">
+    <form id="settings-form">
+      <div class="drawer-title">
+        <h2>模型设置（仅当前页面内存）</h2>
+        <button id="settings-close" class="quiet" type="button" aria-label="关闭模型设置">关闭</button>
+      </div>
+      <p class="muted">优先使用本页内存中的设置，零浏览器本地存储。留空字段自动读取当前服务进程的 OPENAI 环境变量。</p>
+      <label for="base-url">Base URL</label>
+      <input id="base-url" placeholder="留空读取环境" maxlength="2048" autocomplete="off">
+      <label for="api-key">API Key</label>
+      <input id="api-key" type="password" placeholder="留空读取环境" maxlength="2048" autocomplete="new-password">
+      <label for="model">Model</label>
+      <input id="model" placeholder="留空读取环境" maxlength="256" autocomplete="off">
+      <label for="api-mode">协议</label>
+      <select id="api-mode">
+        <option value="">读取环境</option>
+        <option value="chat_completions">chat_completions</option>
+        <option value="completions">completions</option>
+      </select>
+      <p id="config-state" class="muted"></p>
+      <div class="drawer-actions">
+        <button type="submit">应用到本页</button>
+        <button id="settings-clear" class="quiet" type="button">清除本页设置</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
